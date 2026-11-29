@@ -21,5 +21,7 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   "triggers": { "crons": ["*/30 * * * *"] },
+  // Public OAuth client id for "Sign in with Google" (not a secret). A GOOGLE_CLIENT_ID repo variable overrides it.
+  "vars": { "GOOGLE_CLIENT_ID": "981129941319-i8f2p1lvhj1r6lsj6cvuk3k23dve3lo1.apps.googleusercontent.com" },
   "observability": { "enabled": true }
 }
