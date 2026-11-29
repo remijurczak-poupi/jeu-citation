@@ -113,7 +113,7 @@ export default function App() {
         </div>
       )}
       <main>{screen}</main>
-      <footer className="footer">{i18n.t.dataCredit}</footer>
+      <footer className="footer">{i18n.t.dataCredit} · <a href="/privacy.html">{i18n.t.privacy}</a></footer>
       <StadiumCurtain state={curtain} title={curtain === 'closed' || curtain === 'closing' ? i18n.t.appName : undefined} />
     </I18n.Provider>
   );

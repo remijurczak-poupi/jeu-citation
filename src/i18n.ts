@@ -396,6 +396,7 @@ const en = {
   settings: 'Settings',
   language: 'Language',
   dataCredit: 'Player data: Wikidata (CC0) and Wikipedia (CC BY-SA). Top 5 European leagues since 2000-01.',
+  privacy: 'Privacy',
   shareText: (p: { title: string; theme: string; count: number; rank?: number; total?: number; url: string }) =>
     `⚽ ${p.title}\n${p.theme}\n✅ ${p.count} players named${p.rank ? `\n🏆 #${p.rank} of ${p.total}` : ''}\n${p.url}`,
 };
@@ -789,6 +790,7 @@ const fr: Dict = {
   settings: 'Réglages',
   language: 'Langue',
   dataCredit: 'Données joueurs : Wikidata (CC0) et Wikipédia (CC BY-SA). 5 grands championnats européens depuis 2000-01.',
+  privacy: 'Confidentialité',
   shareText: (p) => `⚽ ${p.title}\n${p.theme}\n✅ ${p.count} joueurs cités${p.rank ? `\n🏆 ${p.rank}e sur ${p.total}` : ''}\n${p.url}`,
 };
 
