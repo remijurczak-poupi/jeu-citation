@@ -78,6 +78,7 @@ jobs:
           for i in 1 2 3 4; do
             git pull --rebase -X theirs origin ${{ github.ref_name }} && git push origin HEAD:${{ github.ref_name }} && break
             if [ "$i" = 4 ]; then echo "::error::push failed after 4 attempts"; exit 1; fi
+            git rebase --abort 2>/dev/null || true
             sleep $((i * 10))
           done
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
