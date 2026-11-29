@@ -54,7 +54,8 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           MAIL_FROM: ${{ vars.MAIL_FROM }}
         run: |
-          # Optional sign-in: Google client id and sender address are public repo variables.
+          # Optional sign-in: the Google client id is set in wrangler.jsonc (a repo variable overrides it);
+          # the sender address is a public repo variable.
           VARS=""
           [ -n "$GOOGLE_CLIENT_ID" ] && VARS="$VARS --var GOOGLE_CLIENT_ID:$GOOGLE_CLIENT_ID"
           [ -n "$MAIL_FROM" ] && VARS="$VARS --var MAIL_FROM:$MAIL_FROM"
