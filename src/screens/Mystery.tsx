@@ -1,6 +1,7 @@
 // Mystery player: second daily game. Ask yes/no questions from a guided list, then name the player.
 import { useEffect, useMemo, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import { searchQuestions, type SearchContext } from '../mysterySearch';
 import { useI18n, type Lang, type T } from '../i18n';
 import { clubName, countryName, flag, leagueName, seasonLabel } from '../format';
 import { GuessInput, ordinal, Silhouette, topShareValue } from '../ui';
@@ -169,6 +170,7 @@ const TEMPLATES: Tpl[] = [
   { id: 'ballonDorTimes', cat: 'honours', param: 'num', num: 'ballonDorTimes', def: 3, min: 0, max: 20 },
   { id: 'mononym', cat: 'who', param: 'none' },
 ];
+const LEAGUE_ALIASES: Record<string, string[]> = { PL: ['premier league', 'pl', 'angleterre'], L1: ['ligue 1', 'l1'], LL: ['liga', 'la liga', 'laliga'], SA: ['serie a', 'calcio'], BL: ['bundesliga'] };
 const CATS = ['who', 'career', 'clubs', 'world', 'honours'] as const;
 
 interface Values { op: MysteryCmp; n: Record<string, number>; pos: Position; nation: string; continent: Continent; league: LeagueId; leagueOpt: LeagueId | ''; leagueOther: LeagueId | 'other'; club: string; season: number; tour: 'WC' | 'EU' | 'CA'; year: string; won: boolean; mate?: { q: string; n: string }; country: string; bornIn: string }
@@ -235,6 +237,21 @@ function QuestionBuilder({ meta, asked, busy, onAsk }: { meta: Meta; asked: Set<
   const byName = (list: string[]) => [...list].sort((a, b) => countryName(a, lang).localeCompare(countryName(b, lang), lang));
   const clubCountries = useMemo(() => byName(mm?.clubCountries ?? ['GB', 'FR', 'ES', 'IT', 'DE', 'PT']), [mm, lang]);
   const birthCountries = useMemo(() => byName(mm?.birthCountries ?? ['FR']), [mm, lang]);
+  const [search, setSearch] = useState('');
+  const searchCtx = useMemo<SearchContext>(() => ({
+    clubs: [
+      ...meta.clubs.map((c) => ({ q: c.q, names: [c.n, c.nf ?? ''].filter(Boolean) })),
+      ...(mm?.clubs ?? []).map((c) => ({ q: c.q, names: [c.n, c.nf ?? ''].filter(Boolean) })),
+    ],
+    countries: [...new Set([...meta.nationalities, ...(mm?.clubCountries ?? []), ...(mm?.birthCountries ?? [])])],
+    countryNames: (cc) => [countryName(cc, lang), countryName(cc, 'en')],
+    leagues: meta.leagues.map((l) => ({ id: l.id, names: [l.name.en, l.name.fr, ...LEAGUE_ALIASES[l.id]] })),
+    firstSeason: meta.firstSeason,
+    currentSeason: meta.currentSeason,
+    templates: TEMPLATES.map((x) => ({ id: x.id, label: m.templates[x.id] ?? x.id })),
+  }), [meta, mm, lang]);
+  const found = useMemo(() => searchQuestions(search, searchCtx), [search, searchCtx]);
+  const openTpl = (id: string) => { const x = TEMPLATES.find((y) => y.id === id); if (x) { setCat(x.cat); setTplId(x.id); } setSearch(''); };
   const nations = useMemo(() => [...meta.nationalities].sort((a, b) => countryName(a, lang).localeCompare(countryName(b, lang), lang)), [meta, lang]);
   const tpl = TEMPLATES.find((x) => x.id === tplId)!;
   const [mateChoices, setMateChoices] = useState<Suggestion[] | null>(null);
@@ -252,6 +269,18 @@ function QuestionBuilder({ meta, asked, busy, onAsk }: { meta: Meta; asked: Set<
 
   return (
     <div className="mq-builder">
+      <div className="mq-search">
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={m.searchPlaceholder} autoComplete="off" spellCheck={false} enterKeyHint="search" />
+        {search.trim().length >= 2 && (
+          <ul className="mq-found">
+            {found.length ? found.map((h, i) => {
+              if ('tpl' in h) return <li key={i}><button className="link-row" onClick={() => openTpl(h.tpl)}>✎ {m.templates[h.tpl]}…</button></li>;
+              const done = asked.has(qKey(h.q));
+              return <li key={i}><button className="link-row" disabled={busy || done} onClick={() => { onAsk(h.q); setSearch(''); }}>{questionText(h.q, t, meta, lang)}{done ? ` · ${m.already}` : ''}</button></li>;
+            }) : <li className="hint">{m.searchNothing}</li>}
+          </ul>
+        )}
+      </div>
       <div className="tabs mq-cats">{CATS.map((c) => (
         <button key={c} className={c === cat ? 'on' : ''} onClick={() => { setCat(c); setTplId(TEMPLATES.find((x) => x.cat === c)!.id); }}>{m.cats[c]}</button>
       ))}</div>
@@ -385,7 +414,14 @@ export function MysteryScreen({ meta, nav, date }: { meta: Meta; nav: Nav; date?
       setG(r.state);
     }
   };
-  const hint = async (h: MysteryHint) => { const s = await run(() => api.mysteryHint(h, date)); if (s) setG(s); };
+  const hint = async (h: MysteryHint) => {
+    setBusy(true);
+    try { setG(await api.mysteryHint(h, date)); }
+    catch (e) {
+      if (e instanceof ApiError && e.code === 'hint_known') setFlash({ text: m.hintKnown, ok: false, key: Date.now() });
+      else setError(t.errorsMap.server_error);
+    } finally { setBusy(false); }
+  };
   const giveUp = async () => { setConfirmGiveUp(false); const s = await run(() => api.mysteryGiveUp(date)); if (s) setG(s); };
 
   if (error) return <div className="page narrow"><p className="error">{error}</p></div>;

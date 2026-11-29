@@ -117,3 +117,19 @@ describe('mystery extras and hints', () => {
     expect(hintOf(messi, 'club3', '2026-11-23')?.v).toBeTruthy();
   });
 });
+
+describe('hints never repeat a known club', () => {
+  it('club3 skips the main club and the clubs already known', () => {
+    for (const name of ['Lionel Messi', 'Cristiano Ronaldo', 'Florian Wirtz', 'Karim Benzema']) {
+      const p = idx(name);
+      if (p < 0) continue;
+      const main = hintOf(p, 'club1', '2026-11-29')!;
+      for (const d of ['2026-11-29', '2026-11-30', '2026-12-01']) {
+        const c3 = hintOf(p, 'club3', d, new Set([main.v]));
+        expect(c3?.v).not.toBe(main.v);
+        if (c3) expect(hintOf(p, 'club3', d, new Set([main.v, c3.v]))?.v).not.toBe(c3.v);
+      }
+      expect(hintOf(p, 'club1', '2026-11-29', new Set([main.v]))).toBeNull();
+    }
+  });
+});

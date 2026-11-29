@@ -953,7 +953,14 @@ app.post('/api/mystery/hint', async (c) => {
   const steps = JSON.parse(g.steps) as StoredStep[];
   if (steps.some((s) => 'hint' in s && s.hint === def.id)) return c.json(mysteryState(g, null));
   if (g.used + def.cost >= MYSTERY_MAX) throw new HttpError(400, 'not_enough_questions'); // keep at least one guess
-  const h = hintOf(p, def.id, date);
+  // Clubs already known: club hints taken and "yes" answers to club questions.
+  const known = new Set<string>();
+  for (const s of steps) {
+    if ('hint' in s && (s.hint === 'club1' || s.hint === 'club3')) known.add(s.v);
+    if ('q' in s && s.a && (s.q.k === 'club' || s.q.k === 'nowClub')) known.add(s.q.v);
+  }
+  const h = hintOf(p, def.id, date, known);
+  if (h === null) throw new HttpError(400, 'hint_known'); // nothing new: not charged
   if (!h) throw new HttpError(400, 'bad_hint');
   const prevUsed = g.used, prevLen = steps.length;
   steps.push({ hint: def.id, ...h, cost: def.cost });
