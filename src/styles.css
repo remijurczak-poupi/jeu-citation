@@ -45,6 +45,7 @@ h3 { font-size: 22px; }
 .topbar nav a:hover { background: var(--card); }
 main { min-height: calc(100vh - 120px); }
 .footer { color: var(--muted); font-size: 12px; text-align: center; padding: 24px 16px 32px; }
+.footer a { text-decoration: underline; }
 
 .page { max-width: 960px; margin: 0 auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 16px; }
 .page.narrow { max-width: 620px; }
