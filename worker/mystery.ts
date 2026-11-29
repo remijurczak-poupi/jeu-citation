@@ -373,14 +373,28 @@ export function clubLabel(q: string): string {
   const i = clubIndex(q);
   return i !== undefined ? data.clubs[i].n : extra.clubs[q]?.n ?? q;
 }
-/** A hint's content. club3 is drawn among the 3 main clubs with the day as seed, so everyone gets the same one. */
-export function hintOf(p: number, hint: string, date: string): { v: string; n?: string } | undefined {
+/**
+ * A hint's content. `known` = clubs the player already knows he played for (club hints taken, "yes" to a club question).
+ * club1 is his main club. club3 is one of his 3 main clubs, never the main one (that is club1's job) nor one already
+ * known: drawn among the next ones with the day as seed, so everyone in the same situation gets the same club.
+ * null = nothing new to reveal.
+ */
+export function hintOf(p: number, hint: string, date: string, known: Set<string> = new Set()): { v: string; n?: string } | null | undefined {
   if (hint === 'last') return { v: initialOf(p) };
   if (hint === 'first') { const w = nameWords(p); return w.length > 1 ? { v: fold(w[0]).replace(/[^A-Z]/g, '').charAt(0) } : { v: '', n: '' }; }
   const clubs = mainClubs(p);
   if (!clubs.length) return undefined;
-  const q = hint === 'club1' ? clubs[0] : hint === 'club3' ? clubs[Math.floor(rng('hint:' + date)() * Math.min(3, clubs.length))] : undefined;
-  return q ? { v: q, n: clubLabel(q) } : undefined;
+  let q: string | undefined;
+  if (hint === 'club1') {
+    if (known.has(clubs[0])) return null;
+    q = clubs[0];
+  } else if (hint === 'club3') {
+    const rest = clubs.slice(1).filter((c) => !known.has(c));
+    if (!rest.length) return null;
+    const pool = rest.slice(0, 2);
+    q = pool[Math.floor(rng('hint:' + date)() * pool.length)];
+  } else return undefined;
+  return { v: q, n: clubLabel(q) };
 }
 
 export function reveal(p: number): MysteryReveal {

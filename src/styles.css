@@ -433,3 +433,7 @@ button.report.inline { border: 1px solid var(--line); text-decoration: none; bor
 .mq-hints button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px; }
 .mq-hints button small { color: var(--accent); font-weight: 700; }
 .mq-steps li.hint-step strong { color: var(--accent); }
+.mq-search { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.mq-found { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.mq-found .link-row { width: 100%; text-align: left; padding: 9px 12px; font-size: 14px; font-weight: 600; }
+.mq-found .hint { padding: 4px 2px; }
