@@ -1,12 +1,14 @@
 // Solo games: the server holds the state, validates each answer and computes the score.
-import { criterionKey, data, getMatcher, matchGuess, normalizeCriterion, playerName } from './data';
+import { type Matcher, criterionKey, data, getMatcher, matchGuess, matchPick, normalizeCriterion, playerIndex, playerName, rankedThemeId, describeList } from './data';
+import { chainMatcher, clubLabel, seasonLabel, teammates } from './chain';
+import { dailyNumber } from './daily';
 
 let qidIndex: Map<string, number> | null = null;
 export function playerByQ(q: string): number | undefined {
   qidIndex ??= new Map(data.players.map((p, i) => [p.q, i]));
   return qidIndex.get(q);
 }
-import { MODE_RULES, type Criterion, type GameState, type GuessOutcome, type SoloMode } from '../shared/types';
+import { MODE_RULES, type ChainLink, type Criterion, type GameState, type GuessOutcome, type SoloMode } from '../shared/types';
 
 export const GRACE_MS = 2500; // network latency allowance after the timer ends
 export const MIN_GUESS_INTERVAL_MS = 150;
@@ -30,6 +32,7 @@ export interface GameRow {
   guesses: number;
   end_reason: GameState['endReason'] | null;
   version: number;
+  challenge?: string | null; // code of the challenge this game answers
 }
 
 export function boardKey(mode: SoloMode, c: Criterion, dailyDate?: string) {
@@ -56,15 +59,36 @@ export function expire(g: GameRow, now: number): boolean {
   return true;
 }
 
-export function applyGuess(g: GameRow, text: string, now: number): { outcome: GuessOutcome; changed: boolean } {
+/** Theme matcher plus the answers accepted by hand for it (see accepted_answers). */
+const extraCache = new Map<string, Matcher>();
+function withAccepted(m: Matcher, accepted: number[]): Matcher {
+  const extra = accepted.filter((p) => !m.scope.players.has(p));
+  if (!extra.length) return m;
+  const key = `${m.key}+${extra.sort((a, b) => a - b).join(',')}`;
+  let out = extraCache.get(key);
+  if (!out) {
+    out = { key, scope: { players: new Set([...m.scope.players, ...extra]) } };
+    extraCache.set(key, out);
+    if (extraCache.size > 30) extraCache.delete(extraCache.keys().next().value!);
+  }
+  return out;
+}
+
+export function applyGuess(g: GameRow, text: string, now: number, pick?: string, accepted: number[] = []): { outcome: GuessOutcome; changed: boolean } {
   if (expire(g, now)) return { outcome: { status: 'invalid' }, changed: true };
   if (g.status !== 'active') return { outcome: { status: 'invalid' }, changed: false };
   if ((g.guesses > 0 && now - g.last_at < MIN_GUESS_INTERVAL_MS) || g.guesses >= MAX_GUESSES) return { outcome: { status: 'invalid' }, changed: false };
   const rules = MODE_RULES[g.mode];
   const found: string[] = JSON.parse(g.found);
   const cited = new Set(found.map(playerByQ).filter((p): p is number => p !== undefined));
-  const res = matchGuess(getMatcher(JSON.parse(g.criterion)), text, cited, !!rules.suddenDeath);
+  const criterion = JSON.parse(g.criterion) as Criterion;
+  const last = g.mode === 'chain' ? playerByQ(found[found.length - 1]) : undefined;
+  const matcher = last !== undefined ? chainMatcher(last, criterion) : withAccepted(getMatcher(criterion), accepted);
+  const picked = pick !== undefined ? playerIndex(pick) : undefined;
+  if (pick !== undefined && picked === undefined) return { outcome: { status: 'invalid' }, changed: false };
+  const res = picked !== undefined ? matchPick(matcher, picked, cited) : matchGuess(matcher, text, cited, !!rules.suddenDeath);
   if (res.status === 'invalid') return { outcome: res, changed: false };
+  if (res.status === 'ambiguous') return { outcome: { status: 'ambiguous', options: describeList(res.options, criterion) }, changed: false };
   g.guesses++;
   g.last_at = now;
   let outcome: GuessOutcome;
@@ -108,9 +132,22 @@ export function toState(g: GameRow, now: number, extra?: Partial<GameState>): Ga
     count: g.count,
     errors: g.errors,
     found: found.map((q) => data.players[playerByQ(q) ?? -1]?.n ?? '?'),
+    ...(g.mode === 'chain' ? { chain: chainLinks(found) } : {}),
+    ...(g.mode !== 'daily' && rankedThemeId(JSON.parse(g.criterion)) ? { rankedTheme: rankedThemeId(JSON.parse(g.criterion)) } : {}),
     ...(g.end_reason ? { endReason: g.end_reason } : {}),
-    ...(g.daily_date ? { dailyDate: g.daily_date } : {}),
-    ...(g.board_key.startsWith('archive:') ? { dailyDate: g.board_key.slice(8), archive: true } : {}),
+    ...(g.daily_date ? { dailyDate: g.daily_date, dailyNumber: dailyNumber(g.daily_date) } : {}),
+    ...(g.board_key.startsWith('archive:') ? { dailyDate: g.board_key.slice(8), dailyNumber: dailyNumber(g.board_key.slice(8)), archive: true } : {}),
+    ...(g.challenge ? { challenge: g.challenge } : {}),
     ...extra,
   };
+}
+
+function chainLinks(found: string[]): ChainLink[] {
+  const ps = found.map(playerByQ);
+  return ps.map((p, i) => {
+    if (p === undefined) return { name: '?' };
+    const prev = i > 0 ? ps[i - 1] : undefined;
+    const l = prev !== undefined ? teammates(prev).get(p) : undefined;
+    return { name: data.players[p].n, ...(l ? { club: clubLabel(l.club), seasons: seasonLabel(l.from, l.to) } : {}) };
+  });
 }

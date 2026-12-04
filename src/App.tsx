@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, getSession } from './api';
+import { leaveGuarded } from './guard';
+import { loadFanClubs } from './clubs';
 import { dictionaries, I18n, initialLang, LANGS, useI18n, type Lang } from './i18n';
 import { themeLabel } from './format';
-import { Leaderboard, ProfileForm, Silhouette, StadiumCurtain, ThemePicker, type CurtainState } from './ui';
-import { GameScreen } from './screens/Game';
+import { Badges, ClubPage, Leaderboard, LoginLink, ProfileForm, RankedThemePicker, Silhouette, StadiumCurtain, ThemePicker, War, type CurtainState } from './ui';
+import { ChallengePage, GameScreen } from './screens/Game';
+import { AdminPage } from './screens/Admin';
 import { RoomScreen, RoomHome } from './screens/Room';
-import type { Criterion, DailyHistoryItem, DailyInfo, Meta, SoloMode } from '../shared/types';
+import type { BoardKind, Criterion, DailyHistoryItem, DailyInfo, Meta, SoloMode } from '../shared/types';
+import { MODE_RULES, SOLO_GROUPS } from '../shared/types';
 
 // ---------- tiny hash router ----------
 function useRoute() {
@@ -31,8 +35,9 @@ export default function App() {
   const [curtain, setCurtain] = useState<CurtainState>('closed');
   const [meta, setMeta] = useState<Meta | null>(null);
   const [hasProfile, setHasProfile] = useState(!!getSession());
+  const [, setFanReady] = useState(false); // re-render with club names once the clubs list is in
 
-  useEffect(() => { api.meta().then(setMeta).catch(() => {}); }, []);
+  useEffect(() => { api.meta().then(setMeta).catch(() => {}); loadFanClubs().then(() => setFanReady(true)).catch(() => {}); }, []);
   // Opening animation on first load.
   useEffect(() => { if (meta) { const h = setTimeout(() => setCurtain('opening'), 250); return () => clearTimeout(h); } }, [!!meta]);
   useEffect(() => { if (curtain === 'opening') { const h = setTimeout(() => setCurtain('open'), 700); return () => clearTimeout(h); } }, [curtain]);
@@ -47,13 +52,32 @@ export default function App() {
     return () => clearTimeout(h);
   }, [route]);
 
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const guardClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const to = e.currentTarget.getAttribute('href')!.slice(1);
+    if (leaveGuarded() && to !== route) { e.preventDefault(); setLeaving(to); }
+  };
+  const t0 = i18n.t;
+  const sections = [
+    { id: 'daily', icon: '📅', label: t0.nav.daily },
+    { id: 'solo', icon: '⏱️', label: t0.nav.solo },
+    { id: 'room', icon: '👥', label: t0.nav.multi },
+    { id: 'leaderboards', icon: '🏆', label: t0.nav.boards },
+  ];
+  const head = route.split('/').filter(Boolean)[0] ?? '';
+  const section = head === 'game' ? '' : head === 'club' ? 'leaderboards' : head;
   const nav: Nav = { go: useCallback((p: string) => { location.hash = p; }, []) };
   const parts = shown.split('/').filter(Boolean);
 
   let screen;
   if (!meta) screen = null;
-  else if (!hasProfile) screen = <div className="page narrow"><ProfileForm meta={meta} onDone={() => setHasProfile(true)} /></div>;
+  else if (parts[0] === 'club' && parts[1]) screen = <div className="page narrow"><ClubPage meta={meta} q={parts[1]} onSupport={() => (getSession() ? nav.go('/leaderboards') : nav.go('/profile/' + parts[1]))} /></div>;
+  else if (parts[0] === 'admin') screen = <div className="page narrow"><AdminPage meta={meta} /></div>;
+  else if (parts[0] === 'challenge' && parts[1]) screen = <div className="page narrow"><ChallengePage code={parts[1]} meta={meta} nav={nav} /></div>;
+  else if (parts[0] === 'profile' && parts[1]) screen = <div className="page narrow"><ProfileForm meta={meta} presetClub={parts[1]} onDone={() => { setHasProfile(true); nav.go('/leaderboards'); }} /></div>;
+  else if (parts[0] === 'login' && parts[1]) screen = <div className="page narrow"><LoginLink token={parts[1]} onDone={() => { setHasProfile(!!getSession()); nav.go('/'); }} /></div>;
   else if (parts[0] === 'game' && parts[1]) screen = <GameScreen id={parts[1]} meta={meta} nav={nav} />;
+  else if (parts[0] === 'daily') screen = <Home meta={meta} nav={nav} dailyOnly />;
   else if (parts[0] === 'solo') screen = <SoloSetup meta={meta} nav={nav} />;
   else if (parts[0] === 'room' && parts[1]) screen = <RoomScreen code={parts[1].toUpperCase()} meta={meta} nav={nav} />;
   else if (parts[0] === 'room') screen = <RoomHome meta={meta} nav={nav} />;
@@ -64,15 +88,28 @@ export default function App() {
   return (
     <I18n.Provider value={i18n}>
       <header className="topbar">
-        <a href="#/" className="logo"><span className="ball">⚽</span> {i18n.t.appName}</a>
-        <nav>
-          <a href="#/leaderboards" title={i18n.t.leaderboards}>🏆</a>
-          {hasProfile && <a href="#/profile" title={i18n.t.profileTitle}>👤</a>}
+        <a href="#/" className="logo" onClick={guardClick}><span className="ball">⚽</span> <span className="logo-text">{i18n.t.appName}</span></a>
+        <nav className="mainnav">{sections.map((x) => <a key={x.id} href={'#/' + x.id} className={section === x.id ? 'on' : ''} onClick={guardClick}>{x.label}</a>)}</nav>
+        <nav className="side">
+          {<a href="#/profile" title={i18n.t.profileTitle} onClick={guardClick}>👤</a>}
           <select className="lang" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label={i18n.t.language}>
             {LANGS.map((l) => <option key={l.id} value={l.id}>{l.id.toUpperCase()}</option>)}
           </select>
         </nav>
       </header>
+      <nav className="tabbar">{sections.map((x) => <a key={x.id} href={'#/' + x.id} className={section === x.id ? 'on' : ''} onClick={guardClick}><span>{x.icon}</span>{x.label}</a>)}</nav>
+      {leaving && (
+        <div className="modal-back" onClick={() => setLeaving(null)}>
+          <div className="card modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <h2>{i18n.t.leaveTitle}</h2>
+            <p className="hint">{i18n.t.leaveText}</p>
+            <div className="row">
+              <button className="primary" onClick={() => setLeaving(null)}>{i18n.t.stay}</button>
+              <button className="link danger" onClick={() => { const to = leaving; setLeaving(null); location.hash = to; }}>{i18n.t.leaveConfirm}</button>
+            </div>
+          </div>
+        </div>
+      )}
       <main>{screen}</main>
       <footer className="footer">{i18n.t.dataCredit}</footer>
       <StadiumCurtain state={curtain} title={curtain === 'closed' || curtain === 'closing' ? i18n.t.appName : undefined} />
@@ -81,7 +118,7 @@ export default function App() {
 }
 
 // ---------- Home ----------
-function Home({ meta, nav }: { meta: Meta; nav: Nav }) {
+function Home({ meta, nav, dailyOnly }: { meta: Meta; nav: Nav; dailyOnly?: boolean }) {
   const { t, lang } = useI18n();
   const [daily, setDaily] = useState<DailyInfo | null>(null);
   const [history, setHistory] = useState<DailyHistoryItem[]>([]);
@@ -96,10 +133,10 @@ function Home({ meta, nav }: { meta: Meta; nav: Nav }) {
   };
   return (
     <div className="page">
-      <section className="hero">
+      {!dailyOnly && <section className="hero">
         <h1>{t.tagline}</h1>
         <p className="hint">{meta.playerCount.toLocaleString(lang)} {t.players} · Premier League · Ligue 1 · La Liga · Serie A · Bundesliga</p>
-      </section>
+      </section>}
 
       {daily && (
         <section className="card daily">
@@ -110,6 +147,7 @@ function Home({ meta, nav }: { meta: Meta; nav: Nav }) {
           </div>
           <p className="daily-theme">{themeLabel(daily.criterion, meta, lang, t)}</p>
           <p className="hint">{t.dailyHint} {daily.playerCount > 0 && `· ${t.peoplePlayed(daily.playerCount)}`}</p>
+          <Streak daily={daily} />
           {daily.played?.status === 'finished' ? (
             <>
               <p className="daily-score"><strong>{daily.played.count}</strong> {t.players}{daily.played.rank ? ` · ${t.rank} ${daily.played.rank}/${daily.played.total}` : ''}</p>
@@ -122,7 +160,7 @@ function Home({ meta, nav }: { meta: Meta; nav: Nav }) {
         </section>
       )}
 
-      <div className="grid2">
+      {!dailyOnly && <div className="grid2">
         <a className="card tile" href="#/solo">
           <span className="tile-icon">⏱️</span>
           <h2>{t.soloTitle}</h2>
@@ -133,7 +171,7 @@ function Home({ meta, nav }: { meta: Meta; nav: Nav }) {
           <h2>{t.friendsTitle}</h2>
           <p className="hint">{t.friendsHint}</p>
         </a>
-      </div>
+      </div>}
 
       {history.length > 0 && (
         <section className="card">
@@ -155,8 +193,77 @@ function Home({ meta, nav }: { meta: Meta; nav: Nav }) {
   );
 }
 
+// ---------- Daily streak & reminder ----------
+/** A recurring calendar event (.ics) opening the daily challenge: works on every phone, no notification permission. */
+function calendarReminder(time: string, title: string) {
+  const [h, m] = time.split(':').map(Number);
+  const start = new Date(); start.setHours(h, m, 0, 0);
+  if (start.getTime() < Date.now()) start.setDate(start.getDate() + 1);
+  const end = new Date(start.getTime() + 10 * 60_000);
+  const fmt = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}00`;
+  const url = `${location.origin}/#/daily`;
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Name the Players//Daily//EN', 'BEGIN:VEVENT',
+    `UID:daily-${Date.now()}@name-the-players`, `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`,
+    'RRULE:FREQ=DAILY', `SUMMARY:⚽ ${title}`, `URL:${url}`, `DESCRIPTION:${url}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  a.download = 'name-the-players-daily.ics';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function Streak({ daily }: { daily: DailyInfo }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [time, setTime] = useState('19:00');
+  const st = daily.streak;
+  return (
+    <div className="streak">
+      <span className="streak-count">{st && st.current > 0 ? <>🔥 {t.streakDays(st.current)}{st.best > st.current && <small> · {t.streakBest(st.best)}</small>}</> : <small>{t.streakStart}</small>}</span>
+      <button className="link" onClick={() => setOpen(!open)}>⏰ {t.remindMe}</button>
+      {open && (
+        <div className="reminder">
+          <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          <button onClick={() => { calendarReminder(time, t.reminderEvent); setOpen(false); }}>{t.addToCalendar}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- Solo setup ----------
-const SOLO: SoloMode[] = ['timed1', 'timed3', 'timed10', 'unlimited', 'hardcore', 'streak'];
+const groupOf = (m: SoloMode) => SOLO_GROUPS.find((g) => g.modes.includes(m))!;
+const variantLabel = (m: SoloMode, t: ReturnType<typeof useI18n>['t']) => {
+  const r = MODE_RULES[m];
+  return r.streakSeconds ? `${r.streakSeconds} s` : t.modes[m];
+};
+
+/** Mode groups, then the timer lengths of the selected group when it has several. */
+function ModePicker({ mode, onChange, compact }: { mode: SoloMode | null; onChange: (m: SoloMode) => void; compact?: boolean }) {
+  const { t } = useI18n();
+  const group = mode ? groupOf(mode) : null;
+  return (
+    <>
+      <div className={`modes ${compact ? 'compact' : ''}`}>
+        {SOLO_GROUPS.map((g) => (
+          <button key={g.id} className={`mode ${group?.id === g.id ? 'on' : ''}`} onClick={() => onChange(group?.id === g.id && mode ? mode : g.default)}>
+            <strong>{t.groups[g.id] ?? t.modes[g.default]}</strong>
+            {!compact && <small>{t.groupHints[g.id]}</small>}
+          </button>
+        ))}
+      </div>
+      {group && group.modes.length > 1 && (
+        <div className="variant">
+          <span className="hint">{group.id === 'streak' ? t.perAnswer : t.duration}</span>
+          <div className="tabs">
+            {group.modes.map((m) => <button key={m} className={m === mode ? 'on' : ''} onClick={() => onChange(m)}>{variantLabel(m, t)}</button>)}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 function SoloSetup({ meta, nav }: { meta: Meta; nav: Nav }) {
   const { t } = useI18n();
   const [mode, setMode] = useState<SoloMode>('timed3');
@@ -173,14 +280,7 @@ function SoloSetup({ meta, nav }: { meta: Meta; nav: Nav }) {
     <div className="page narrow">
       <section className="card">
         <h2>{t.mode}</h2>
-        <div className="modes">
-          {SOLO.map((m) => (
-            <button key={m} className={`mode ${mode === m ? 'on' : ''}`} onClick={() => setMode(m)}>
-              <strong>{t.modes[m]}</strong>
-              <small>{t.modeHints[m]}</small>
-            </button>
-          ))}
-        </div>
+        <ModePicker mode={mode} onChange={setMode} />
       </section>
       <section className="card">
         <h2>{t.theme}</h2>
@@ -194,19 +294,34 @@ function SoloSetup({ meta, nav }: { meta: Meta; nav: Nav }) {
 
 // ---------- Leaderboards ----------
 function Leaderboards({ meta }: { meta: Meta }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const [mode, setMode] = useState<SoloMode>('daily');
-  const [criterion, setCriterion] = useState<Criterion>({});
+  const [kind, setKind] = useState<BoardKind>('best');
+  const [theme, setTheme] = useState('all');
   return (
     <div className="page narrow">
       <section className="card">
         <h2>{t.leaderboards}</h2>
+        <Badges meta={meta} />
         <div className="modes compact">
-          {(['daily', ...SOLO] as SoloMode[]).map((m) => <button key={m} className={`mode ${mode === m ? 'on' : ''}`} onClick={() => setMode(m)}><strong>{t.modes[m]}</strong></button>)}
+          <button className={`mode ${mode === 'daily' ? 'on' : ''}`} onClick={() => setMode('daily')}><strong>{t.modes.daily}</strong></button>
         </div>
-        {mode !== 'daily' && <ThemePicker meta={meta} value={criterion} onChange={setCriterion} />}
-        {mode !== 'daily' && <p className="hint">{themeLabel(criterion, meta, lang, t)}</p>}
-        <Leaderboard mode={mode} criterion={mode === 'daily' ? undefined : criterion} meta={meta} rarity={mode === 'daily'} />
+        <ModePicker mode={mode === 'daily' ? null : mode} onChange={setMode} compact />
+        <div className="kind-tabs">
+          {(['best', 'total'] as BoardKind[]).map((k) => (
+            <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>
+              <strong>{k === 'best' ? t.boardBest : t.boardTotal}</strong>
+              <small>{k === 'best' ? (mode === 'daily' ? t.dailyTitle : t.boardBestHint) : t.boardTotalHint}</small>
+            </button>
+          ))}
+        </div>
+        {kind === 'best' && mode !== 'daily' && <RankedThemePicker value={theme} onChange={setTheme} meta={meta} />}
+        <Leaderboard mode={mode} kind={kind} theme={theme} meta={meta} rarity={mode === 'daily'} />
+      </section>
+      <section className="card">
+        <h2>{t.war.title}</h2>
+        <p className="hint">{t.war.hint}</p>
+        <War meta={meta} />
       </section>
     </div>
   );
